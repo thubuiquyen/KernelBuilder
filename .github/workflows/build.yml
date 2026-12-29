@@ -1,0 +1,77 @@
+name: Build SukiSU-Nova Kernel (jasmine_sprout)
+
+on:
+  workflow_dispatch:
+    inputs:
+      enable_kpm:
+        description: "Enable KPM"
+        type: boolean
+        default: false
+      disable_lto:
+        description: "Disable LTO"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3 device-tree-compiler cpio
+
+      - name: Checkout kernel source
+        run: |
+          git clone --recursive --depth=1 https://github.com/thubuiquyen/android_kernel_xiaomi_sdm660 kernel
+
+      - name: Download Geopelia Clang toolchain
+        run: |
+          mkdir -p clang
+          curl -sSL "https://github.com/fukiame/tc_builds/releases/download/Geopelia-Clang-24.0.0git/Geopelia-Clang-24.0.0git.tar.gz" -o clang.tar.gz
+          tar -xzf clang.tar.gz -C clang
+          rm -f clang.tar.gz
+          echo "${GITHUB_WORKSPACE}/clang/bin" >> "$GITHUB_PATH"
+
+      - name: Compile kernel
+        working-directory: kernel
+        run: |
+          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 \
+            vendor/sdm660-perf_defconfig \
+            vendor/xiaomi/sdm660.config \
+            vendor/xiaomi/jasmine_sprout.config
+          make O=out ARCH=arm64 CC=clang LLVM=1 LLVM_IAS=1 -j"$(nproc)"
+
+      - name: Package AnyKernel3 zip
+        run: |
+          git clone --depth=1 "https://github.com/thubuiquyen/AnyKernel3.git" AnyKernel3
+          cp kernel/out/arch/arm64/boot/Image.gz-dtb AnyKernel3/
+          [ -f kernel/out/arch/arm64/boot/dtbo.img ] && cp kernel/out/arch/arm64/boot/dtbo.img AnyKernel3/
+
+          BUILD_DATE=$(date -u +"%Y%m%d-%H%M")
+          ZIP_NAME="SukiSU-Nova-jasmine_sprout-Lineage24-${BUILD_DATE}.zip"
+          echo "RELEASE_TAG=v4.19-sukisu-${BUILD_DATE}" >> "$GITHUB_ENV"
+          echo "ZIP_NAME=${ZIP_NAME}" >> "$GITHUB_ENV"
+          cd AnyKernel3
+          zip -r9 "../${ZIP_NAME}" * -x .git README.md '*placeholder'
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ZIP_NAME }}
+          path: ${{ env.ZIP_NAME }}
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "SukiSU-Nova Kernel (${{ env.RELEASE_TAG }})"
+          body: |
+            Automated SukiSU-Nova build for Xiaomi Mi A2 (jasmine_sprout) running LineageOS 24 (Linux 4.19 Non-GKI).
+            - KPM Support: ${{ github.event.inputs.enable_kpm }}
+            - LTO Disabled: ${{ github.event.inputs.disable_lto }}
+          files: ${{ env.ZIP_NAME }}
+          fail_on_unmatched_files: true
